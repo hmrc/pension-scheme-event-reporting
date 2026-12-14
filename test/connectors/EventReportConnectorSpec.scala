@@ -1060,7 +1060,6 @@ object EventReportConnectorSpec {
   private val reportTypeER = "ER"
   private val fromDt = "2022-04-06"
   private val toDt = "2022-04-05"
-  private val testCorrelationId = "testCorrelationId"
   private val eventReportSummaryUrl = s"/pension-online/event-reports/pods/$pstr"
   private val compileEventOneReportUrl = s"/pension-online/event1-reports/pods/$pstr"
   private val compileMemberEventReportUrl = s"/pension-online/member-event-reports/$pstr"
