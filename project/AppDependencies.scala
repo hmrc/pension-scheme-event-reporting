@@ -2,8 +2,8 @@ import sbt.*
 
 object AppDependencies {
 
-  private val featureToggleClientVersion = "2.5.0"
-  private val bootstrapVersion = "10.9.0"
+  private val featureToggleClientVersion = "3.2.0"
+  private val bootstrapVersion = "10.10.0"
   val compile: Seq[ModuleID] = Seq(
     "uk.gov.hmrc"                   %% "bootstrap-backend-play-30"            % bootstrapVersion,
     "uk.gov.hmrc"                   %% "mongo-feature-toggles-client-play-30" % featureToggleClientVersion,
@@ -14,7 +14,6 @@ object AppDependencies {
   )
 
   val test: Seq[ModuleID] = Seq(
-    "uk.gov.hmrc"             %% "bootstrap-test-play-30"                     % bootstrapVersion            % Test,
     "uk.gov.hmrc"             %% "mongo-feature-toggles-client-test-play-30"  % featureToggleClientVersion  % Test,
     "com.vladsch.flexmark"    %  "flexmark-all"                               % "0.64.8"                    % Test,
     "org.scalatest"           %% "scalatest"                                  % "3.2.20"                    % Test,
