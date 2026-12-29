@@ -149,7 +149,6 @@ class EventReportService @Inject()(
         } yield {
           (oldUserAnswers, newUserAnswers) match {
             case (Some(oldData), Some(newData)) =>
-              println(s"\n\n\n\n\n$oldData - $newData\n\n\n\n\n")
               logger.warn(s"When data found in repo and event data changed is ${isDataChanged(oldData, newData)}")
               isDataChanged(oldData, newData)
             case _ =>
