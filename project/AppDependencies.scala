@@ -5,12 +5,9 @@ object AppDependencies {
   private val featureToggleClientVersion = "3.2.0"
   private val bootstrapVersion = "10.10.0"
   val compile: Seq[ModuleID] = Seq(
-    "uk.gov.hmrc"                   %% "bootstrap-backend-play-30"            % bootstrapVersion,
-    "uk.gov.hmrc"                   %% "mongo-feature-toggles-client-play-30" % featureToggleClientVersion,
-    ("com.github.java-json-tools"   % "json-schema-validator"              % "2.2.14").exclude("org.mozilla", "rhino"),
-    "org.mozilla"                   % "rhino"                              % "1.7.15.1",
-    "com.fasterxml.jackson.module"  %% "jackson-module-scala"                 % "2.23.0",
-    "uk.gov.hmrc"                   %% "domain-play-30"                       % "13.0.0"
+    "uk.gov.hmrc" %% "bootstrap-backend-play-30"            % bootstrapVersion,
+    "uk.gov.hmrc" %% "mongo-feature-toggles-client-play-30" % featureToggleClientVersion,
+    "uk.gov.hmrc" %% "domain-play-30"                       % "13.0.0"
   )
 
   val test: Seq[ModuleID] = Seq(

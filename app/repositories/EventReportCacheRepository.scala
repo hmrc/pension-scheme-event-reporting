@@ -19,9 +19,10 @@ package repositories
 import com.google.inject.{Inject, Singleton}
 import com.mongodb.client.model.FindOneAndUpdateOptions
 import crypto.DataEncryptor
-import models.{EventDataIdentifier, EventReportCacheEntry}
+import models.EventReportCacheEntry.*
 import models.enumeration.EventType
 import models.enumeration.EventType.EventTypeNone
+import models.{EventDataIdentifier, EventReportCacheEntry}
 import org.mongodb.scala.bson.conversions.Bson
 import org.mongodb.scala.model.*
 import org.mongodb.scala.result
@@ -34,8 +35,6 @@ import uk.gov.hmrc.mongo.play.json.{Codecs, PlayMongoRepository}
 import java.time.{Instant, LocalDateTime, ZoneId}
 import java.util.concurrent.TimeUnit
 import scala.concurrent.{ExecutionContext, Future}
-
-import EventReportCacheEntry.*
 
 @Singleton
 class EventReportCacheRepository @Inject()(
@@ -53,8 +52,7 @@ class EventReportCacheRepository @Inject()(
         IndexOptions().name("dataExpiry").expireAfter(0, TimeUnit.SECONDS).background(true)
       ),
       IndexModel(
-        Indexes.ascending(PstrKey, EventTypeKey, YearKey, VersionKey, ExternalIdKey
-        ),
+        Indexes.ascending(PstrKey, EventTypeKey, YearKey, VersionKey, ExternalIdKey),
         IndexOptions().name(PstrKey + EventTypeKey + YearKey + VersionKey + ExternalIdKey).background(true).unique(true)
       )
     ),

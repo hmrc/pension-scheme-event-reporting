@@ -19,9 +19,9 @@ package controllers
 import actions.AuthAction
 import com.mongodb.client.result.UpdateResult
 import connectors.MinimalDetailsConnector
-import models.{EventReportValidationFailureException, IndividualDetails, MinimalDetails}
 import models.enumeration.EventType
-import models.enumeration.EventType._
+import models.enumeration.EventType.*
+import models.{IndividualDetails, MinimalDetails}
 import org.mockito.ArgumentMatchers
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.{reset, when}
@@ -33,27 +33,25 @@ import org.scalatestplus.mockito.MockitoSugar
 import play.api.Application
 import play.api.inject.bind
 import play.api.inject.guice.{GuiceApplicationBuilder, GuiceableModule}
-import play.api.libs.json._
+import play.api.libs.json.*
 import play.api.mvc.Results.{BadRequest, NoContent}
 import play.api.test.FakeRequest
-import play.api.test.Helpers._
+import play.api.test.Helpers.*
 import services.EventReportService
 import uk.gov.hmrc.auth.core.AuthConnector
-import uk.gov.hmrc.http._
+import uk.gov.hmrc.http.*
+import utils.AuthUtils
 import utils.AuthUtils.FakeAuthAction
-import utils.{AuthUtils, JSONSchemaValidator}
 
 import java.time.LocalDate
 import scala.concurrent.Future
-import scala.util.{Failure, Success}
 
 class EventReportControllerSpec extends AsyncWordSpec with Matchers with MockitoSugar with BeforeAndAfter {
 
-  import EventReportControllerSpec._
+  import EventReportControllerSpec.*
 
   implicit val hc: HeaderCarrier = HeaderCarrier()
   private val fakeRequest = FakeRequest("GET", "/")
-  private val mockJSONPayloadSchemaValidator = mock[JSONSchemaValidator]
   private val mockEventReportService = mock[EventReportService]
   private val mockMinimalDetailsConnector = mock[MinimalDetailsConnector]
   private val mockAuthConnector: AuthConnector = mock[AuthConnector]
@@ -64,23 +62,21 @@ class EventReportControllerSpec extends AsyncWordSpec with Matchers with Mockito
     Seq(
       bind[AuthAction].to[FakeAuthAction],
       bind[AuthConnector].toInstance(mockAuthConnector),
-      bind[JSONSchemaValidator].toInstance(mockJSONPayloadSchemaValidator),
       bind[EventReportService].toInstance(mockEventReportService),
       bind[MinimalDetailsConnector].toInstance(mockMinimalDetailsConnector)
     )
 
-  val application: Application = new GuiceApplicationBuilder()
-    .configure(conf = "auditing.enabled" -> false, "metrics.enabled" -> false, "metrics.jvm" -> false).
-    overrides(modules*).build()
+  val application: Application =
+    new GuiceApplicationBuilder()
+      .overrides(modules *)
+      .build()
+
   private val controller = application.injector.instanceOf[EventReportController]
 
   before {
     reset(mockAuthConnector)
-    reset(mockJSONPayloadSchemaValidator)
     reset(mockEventReportService)
     reset(mockMinimalDetailsConnector)
-    when(mockJSONPayloadSchemaValidator.validatePayload(any(), any(), any()))
-      .thenReturn(Failure(EventReportValidationFailureException("Test")))
     when(mockMinimalDetailsConnector.getMinimalDetails(any(), any()))
       .thenReturn(Future.successful(MinimalDetails(None, Some(IndividualDetails("FirstName", None, "lastName")))))
   }
@@ -126,8 +122,6 @@ class EventReportControllerSpec extends AsyncWordSpec with Matchers with Mockito
     "return BadRequest when the scheme is already registered  by the user within the TTL" in {
       when(mockEventReportService.submitEventDeclarationReport(any(), any(), any(), any())(any(), any(), any()))
         .thenReturn(Future.successful(BadRequest))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), any(), any()))
-        .thenReturn(Success(()))
 
       val result = controller.submitEventDeclarationReportSrn(srn)(fakeRequest.withJsonBody(submitEventDeclarationReportSuccessResponse).withHeaders(
         newHeaders = "pstr" -> pstr, "version" -> reportVersion))
@@ -137,8 +131,6 @@ class EventReportControllerSpec extends AsyncWordSpec with Matchers with Mockito
     "return NoContent when valid response" in {
       when(mockEventReportService.submitEventDeclarationReport(any(), any(), any(), any())(any(), any(), any()))
         .thenReturn(Future.successful(NoContent))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), any(), any()))
-        .thenReturn(Success(()))
 
       val result = controller.submitEventDeclarationReportSrn(srn)(fakeRequest.withJsonBody(submitEventDeclarationReportSuccessResponse).withHeaders(
         newHeaders = "pstr" -> pstr, "version" -> reportVersion))
@@ -163,8 +155,6 @@ class EventReportControllerSpec extends AsyncWordSpec with Matchers with Mockito
     "return NoContent when valid response" in {
       when(mockEventReportService.submitEvent20ADeclarationReport(any(), any(), any(), any())(any(), any(), any()))
         .thenReturn(Future.successful(NoContent))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), any(), any()))
-        .thenReturn(Success(()))
 
       val result = controller.submitEvent20ADeclarationReportSrn(srn)(fakeRequest.withJsonBody(submitEvent20ADeclarationReportSuccessResponse).withHeaders(
         newHeaders = "pstr" -> pstr, "version" -> reportVersion))

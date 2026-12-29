@@ -20,42 +20,39 @@ package services
 import com.google.inject.{Inject, Singleton}
 import connectors.EventReportConnector
 import models.MemberChangeInfo.Deleted
-import models.enumeration.ApiType._
-import models.enumeration.EventType._
+import models.enumeration.ApiType.*
+import models.enumeration.EventType.*
 import models.enumeration.{ApiType, EventType}
 import models.{EROverview, EventDataIdentifier, EventTypeNotFoundException, MinimalDetails}
 import org.mongodb.scala.result
 import play.api.Logging
 import play.api.http.Status.NOT_IMPLEMENTED
+import play.api.libs.json.*
 import play.api.libs.json.JsResult.toTry
-import play.api.libs.json._
-import play.api.mvc.Results._
+import play.api.mvc.Results.*
 import play.api.mvc.{RequestHeader, Result}
 import repositories.{DeclarationLockRepository, EventLockRepository, EventReportCacheRepository}
-import transformations.ETMPToFrontEnd._
-import transformations.UserAnswersToETMP._
-import uk.gov.hmrc.http.{BadRequestException, ExpectationFailedException, HeaderCarrier, HttpResponse}
-import utils.JSONSchemaValidator
+import transformations.ETMPToFrontEnd.*
+import transformations.UserAnswersToETMP.*
+import uk.gov.hmrc.http.{HeaderCarrier, HttpResponse}
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success, Try}
 
 
 @Singleton()
-class EventReportService @Inject()(eventReportConnector: EventReportConnector,
-                                   eventReportCacheRepository: EventReportCacheRepository,
-                                   declarationLockRepository: DeclarationLockRepository,
-                                   jsonPayloadSchemaValidator: JSONSchemaValidator,
-                                   compilePayloadService: CompilePayloadService,
-                                   memberChangeInfoService: MemberChangeInfoService,
-                                   eventLockRepository: EventLockRepository
+class EventReportService @Inject()(
+                                    eventReportConnector: EventReportConnector,
+                                    eventReportCacheRepository: EventReportCacheRepository,
+                                    declarationLockRepository: DeclarationLockRepository,
+                                    compilePayloadService: CompilePayloadService,
+                                    memberChangeInfoService: MemberChangeInfoService,
+                                    eventLockRepository: EventLockRepository
                                   ) extends Logging {
 
   private final val SchemaPath1826 = "/resources.schemas/api-1826-create-compiled-event-summary-report-request-schema-v1.1.0.json"
   private final val SchemaPath1827 = "/resources.schemas/api-1827-create-compiled-event-1-report-request-schema-v1.0.4.json"
   private final val SchemaPath1830 = "/resources.schemas/api-1830-create-compiled-member-event-report-request-schema-v1.2.2.json"
-  private final val SchemaPath1828 = "/resources.schemas/api-1828-submit-event-declaration-report-request-schema-v1.0.4.json"
-  private final val SchemaPath1829 = "/resources.schemas/api-1829-submit-event20a-declaration-report-request-schema-v1.0.0.json"
 
   private case class APIProcessingInfo(apiType: ApiType,
                                        readsForTransformation: Reads[JsObject],
@@ -64,23 +61,17 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                                       )
 
   private def apiProcessingInfo(eventType: EventType, pstr: String, delete: Boolean)
-                               (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Option[APIProcessingInfo] = {
+                               (implicit hc: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Option[APIProcessingInfo] =
     EventType.postApiTypeByEventType(eventType) flatMap {
       case Api1826 =>
-        Some(APIProcessingInfo(
-          Api1826,
-          API1826.transformToETMPData(eventType, delete),
-          SchemaPath1826,
-          eventReportConnector.compileEventReportSummary
-        ))
+        Some(APIProcessingInfo(Api1826, API1826.transformToETMPData(eventType, delete), SchemaPath1826, eventReportConnector.compileEventReportSummary))
       case Api1827 =>
         Some(APIProcessingInfo(Api1827, API1827.transformToETMPData, SchemaPath1827, eventReportConnector.compileEventOneReport))
       case Api1830 =>
-        Some(APIProcessingInfo(Api1830, API1830.transformToETMPData(eventType, pstr), SchemaPath1830,
-          eventReportConnector.compileMemberEventReport))
-      case _ => None
+        Some(APIProcessingInfo(Api1830, API1830.transformToETMPData(eventType, pstr), SchemaPath1830, eventReportConnector.compileMemberEventReport))
+      case _ =>
+        None
     }
-  }
 
   def saveUserAnswers(externalId: String,
                       pstr: String,
@@ -91,7 +82,7 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                       psaOrPspId: String,
                       saveLock: Boolean = true)
                      (implicit ec: ExecutionContext): Future[Boolean] = {
-    val ftr = if(saveLock) {
+    val ftr = if (saveLock) {
       eventLockRepository.upsertIfNotLocked(pstr, psaOrPspId, EventDataIdentifier(eventType, year, version, externalId))
     } else {
       Future.successful(true)
@@ -106,27 +97,23 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
     }
   }
 
-  def saveUserAnswers(externalId: String, pstr: String, userAnswersJson: JsValue)(implicit ec: ExecutionContext): Future[Unit] = {
+  def saveUserAnswers(externalId: String, pstr: String, userAnswersJson: JsValue)
+                     (implicit ec: ExecutionContext): Future[Unit] =
     eventReportCacheRepository.upsert(externalId, pstr, userAnswersJson)
-  }
 
   def changeVersion(externalId: String, pstr: String, currentVersion: Int, newVersion: Int)
                    (implicit ec: ExecutionContext): Future[Option[result.UpdateResult]] =
     eventReportCacheRepository.changeVersion(externalId, pstr, currentVersion, newVersion)
 
-  def removeUserAnswers(externalId: String)(implicit ec: ExecutionContext): Future[Unit] = {
+  def removeUserAnswers(externalId: String)
+                       (implicit ec: ExecutionContext): Future[Unit] = {
     for {
       _ <- eventLockRepository.remove(externalId)
       _ <- eventReportCacheRepository.removeAllOnSignOut(externalId)
     } yield ()
   }
 
-  def getUserAnswers(externalId: String,
-                     pstr: String,
-                     eventType: EventType,
-                     year: Int,
-                     version: Int,
-                     psaOrPspId: String)
+  def getUserAnswers(externalId: String, pstr: String, eventType: EventType, year: Int, version: Int, psaOrPspId: String)
                     (implicit hc: HeaderCarrier, ec: ExecutionContext): Future[Option[JsObject]] = {
     val edi = EventDataIdentifier(eventType, year, version, externalId)
     eventLockRepository.eventIsLocked(pstr, psaOrPspId, edi).flatMap { eventIsLocked =>
@@ -150,45 +137,28 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
           }
       }
     }
-
-
   }
 
-  def isNewReportDifferentToPrevious(externalId: String,
-                                     pstr: String,
-                                     year: Int,
-                                     version: Int,
-                                     eventType: String)
-                                    (implicit ec: ExecutionContext): Future[Boolean] = {
-
+  def isNewReportDifferentToPrevious(externalId: String, pstr: String, year: Int, version: Int, eventType: String)
+                                    (implicit ec: ExecutionContext): Future[Boolean] =
     getEventType(eventType) match {
       case Some(et) =>
-        val res = for {
+        for {
           newUserAnswers <- eventReportCacheRepository.getUserAnswers(externalId, pstr, Some(EventDataIdentifier(et, year, version, externalId)))
-          oldUserAnswers <- eventReportCacheRepository.getUserAnswers(externalId, pstr + "_original_cache", Some(EventDataIdentifier(et, year, version, externalId)))
-
-        }yield {
+          oldUserAnswers <- eventReportCacheRepository.getUserAnswers(externalId, s"${pstr}_original_cache", Some(EventDataIdentifier(et, year, version, externalId)))
+        } yield {
           (oldUserAnswers, newUserAnswers) match {
             case (Some(oldData), Some(newData)) =>
+              println(s"\n\n\n\n\n$oldData - $newData\n\n\n\n\n")
               logger.warn(s"When data found in repo and event data changed is ${isDataChanged(oldData, newData)}")
-              Future.successful(isDataChanged(oldData, newData))
-            case (None, Some(_)) =>
-              logger.warn("New answers are available while old ones are not")
-              Future.successful(true)
-            case (Some(_), None) =>
-              logger.warn("Old answers are available while new ones are not")
-              Future.successful(true)
-            case (None, None) =>
-              logger.warn("Neither user answers are there")
-              Future.successful(true)
+              isDataChanged(oldData, newData)
+            case _ =>
+              true
           }
         }
-        res.flatten
       case None =>
-        logger.warn(s"EventType passed for dataChanges check is not a valid one $eventType, so assuming no event data is changed.")
         throw EventTypeNotFoundException(s"EventType passed for dataChanges check is not a valid one $eventType")
     }
-  }
 
   private def isDataChanged(oldData: JsObject, newData: JsObject) = oldData != newData
 
@@ -202,7 +172,7 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                                      pstr: String,
                                      currentVersion: Int,
                                      delete: Boolean)
-                                    (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): JsObject = {
+                                    (implicit hc: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): JsObject = {
 
     def newMembersWithChangeInfo(getMemberDetails: JsObject => Option[scala.collection.IndexedSeq[JsObject]]): collection.IndexedSeq[JsObject] = {
       logger.warn(s"EventReportService.newMembersWithChangeInfo: Stored data is empty? ${newUserAnswers.value.isEmpty}")
@@ -279,48 +249,38 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                          version: String,
                          currentVersion: String,
                          deleteEvent: Boolean = false)
-                        (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
+                        (implicit hc: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
     apiProcessingInfo(eventType, pstr, deleteEvent) match {
       case Some(APIProcessingInfo(apiType, reads, schemaPath, connectToAPI)) =>
         val resp = for {
           newUserAnswers <- eventReportCacheRepository.getUserAnswers(externalId, pstr, Some(EventDataIdentifier(eventType, year, version.toInt, externalId)))
-          oldUserAnswers <- eventReportCacheRepository.getUserAnswers(
-            externalId, pstr + "_original_cache", Some(EventDataIdentifier(eventType, year, version.toInt, externalId))
-          )
+          oldUserAnswers <- eventReportCacheRepository.getUserAnswers(externalId, s"${pstr}_original_cache", Some(EventDataIdentifier(eventType, year, version.toInt, externalId)))
         } yield {
           (newUserAnswers, oldUserAnswers) match {
             case (Some(newUserAnswers), oldUserAnswers) =>
-              val header = Json.obj(
-                "taxYear" -> year.toString
-              )
+              val header = Json.obj("taxYear" -> year.toString)
 
               val addRecordsToNewUA: JsObject = compilePayloadService.addRecordVersionToUserAnswersJson(eventType, version.toInt, newUserAnswers)
                 logger.warn(s"EventReportService.compileEventReport: Stored data is empty? ${addRecordsToNewUA.value.isEmpty}")
 
-              val data = memberChangeInfoTransformation(oldUserAnswers,
-                addRecordsToNewUA, eventType, pstr, version.toInt, deleteEvent)
+              val data = memberChangeInfoTransformation(oldUserAnswers, addRecordsToNewUA, eventType, pstr, version.toInt, deleteEvent)
 
               val fullData = data ++ header
+              
               for {
                 transformedData <- Future.fromTry(toTry(fullData.validate(reads)))
-                collatedData <- compilePayloadService.collatePayloadsAndUpdateCache(
-                  pstr,
-                  year,
-                  currentVersion,
-                  version,
-                  apiType,
-                  eventType,
-                  transformedData)
-                _ <- Future.fromTry(jsonPayloadSchemaValidator.validatePayload(collatedData, schemaPath, apiType.toString))
-                response <- connectToAPI(psaPspId, pstr, collatedData, version)
+                collatedData    <- compilePayloadService.collatePayloadsAndUpdateCache(pstr, year, currentVersion, version, apiType, eventType, transformedData)
+                response        <- connectToAPI(psaPspId, pstr, collatedData, version)
               } yield {
                 response.status match {
-                  case NOT_IMPLEMENTED => BadRequest(s"Not implemented - event type $eventType")
+                  case NOT_IMPLEMENTED =>
+                    BadRequest(s"Not implemented - event type $eventType")
                   case _ =>
                     NoContent
                 }
               }
-            case _ => Future.successful(NotFound)
+            case _ =>
+              Future.successful(NotFound)
           }
         }
         resp.flatten
@@ -336,7 +296,7 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                    version: String,
                    memberIdToDelete: Int,
                    currentVersion: String)
-                  (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
+                  (implicit hc: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
 
     def memberTransform(members: Seq[JsObject]): Seq[JsObject] = {
       val member = Try(members(memberIdToDelete)) match {
@@ -383,7 +343,7 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
                   version: String,
                   currentVersion: String,
                   memberIdToDelete: Option[Int])
-                 (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
+                 (implicit hc: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
 
 
     def memberTransform(members: Seq[JsObject]): Seq[JsObject] = {
@@ -453,8 +413,7 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
       .getOrElse(membersPath, throw new RuntimeException("Members not available"))
       .as[JsArray].value
       .map(_.as[JsObject])
-    val transformedMembers = membersTransform(members.toSeq)
-    transformedMembers
+    membersTransform(members.toSeq)
   }
 
   private val api1832Events: List[EventType] = List(Event2, Event3, Event4, Event5, Event6, Event7, Event8, Event8A, Event22, Event23, Event24)
@@ -478,18 +437,16 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
   }
 
   def getEvent(pstr: String, startDate: String, version: Int, eventType: EventType)
-              (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext): Future[Option[JsObject]] = {
-    eventReportConnector.getEvent(pstr, startDate, version.toString, Some(eventType)).flatMap {
+              (implicit hc: HeaderCarrier, ec: ExecutionContext): Future[Option[JsObject]] =
+    eventReportConnector.getEvent(pstr, startDate, version.toString, Some(eventType)).map {
       case Some(data) =>
-        val jsDataOpt = transformGETResponse(data, eventType)
-        Future.successful(jsDataOpt)
+        transformGETResponse(data, eventType)
       case _ =>
-        Future.successful(None)
+        None
     }
-  }
 
   def getEventSummary(pstr: String, version: String, startDate: String, psaOrPspId: String, externalId: String, nameOfUser: Option[MinimalDetails])
-                     (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext): Future[JsArray] = {
+                     (implicit hc: HeaderCarrier, ec: ExecutionContext): Future[JsArray] = {
 
     eventLockRepository.getLockedEventTypes(pstr, psaOrPspId, startDate.split("-").head.toInt, version.toInt, externalId)
       .map(_.map(_.toString).toSet)
@@ -540,19 +497,16 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
       }
   }
 
-  def getVersions(pstr: String, startDate: String)(implicit headerCarrier: HeaderCarrier, ec: ExecutionContext): Future[JsArray] = {
-    val erVersions = eventReportConnector.getVersions(pstr, reportType = "ER", startDate)
-
-    erVersions.map { jsArray =>
+  def getVersions(pstr: String, startDate: String)(implicit hc: HeaderCarrier, ec: ExecutionContext): Future[JsArray] =
+    eventReportConnector.getVersions(pstr, reportType = "ER", startDate).map { jsArray =>
       jsArray.transform(API1537.reads) match {
         case JsSuccess(transformedJsArr, _) => transformedJsArr
         case JsError(e) => throw JsResultException(e)
       }
     }
-  }
 
   def getOverview(pstr: String, startDate: String, endDate: String)
-                 (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext): Future[JsValue] = {
+                 (implicit hc: HeaderCarrier, ec: ExecutionContext): Future[JsValue] = {
     val erOverview = eventReportConnector.getOverview(pstr, reportType = "ER", startDate, endDate)
     val er20AOverview = eventReportConnector.getOverview(pstr, reportType = "ER20A", startDate, endDate)
 
@@ -564,30 +518,13 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
     combinedEROverview.map(data => Json.toJson(data))
   }
 
-  private def validatePayloadAgainstSchema(payload: JsObject, schemaPath: String, eventName: String)
-                                          (implicit ec: ExecutionContext): Future[Unit] = {
-    Future.fromTry(jsonPayloadSchemaValidator.validatePayload(payload, schemaPath, eventName)).map(_ => (): Unit)
-  }
-
   def submitEventDeclarationReport(pstr: String, psaPspId: String, userAnswersJson: JsValue, version: String)
-                                  (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
-
-    def recoverAndValidatePayload(transformed1828Payload: JsObject): Future[Unit] = {
-      for {
-        _ <- validatePayloadAgainstSchema(transformed1828Payload, SchemaPath1828, "submitEventDeclarationReport")
-        _ <- eventReportConnector
-          .submitEventDeclarationReport(pstr, transformed1828Payload, version).map(_.json.as[JsObject]).recover {
-            case _: BadRequestException =>
-              throw new ExpectationFailedException("Nothing to submit")
-          }
-      } yield ()
-    }
-
+                                  (implicit hc: HeaderCarrier, ec: ExecutionContext, rh: RequestHeader): Future[Result] =
     declarationLockRepository.insertDoubleClickLock(pstr, psaPspId).flatMap { isAvailable =>
       if (isAvailable) {
         for {
           transformed1828Payload <- Future.fromTry(toTry(userAnswersJson.transform(API1828.transformToETMPData)))
-          _ <- recoverAndValidatePayload(transformed1828Payload)
+          _                      <- eventReportConnector.submitEventDeclarationReport(pstr, transformed1828Payload, version)
         } yield {
           NoContent
         }
@@ -595,28 +532,15 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
         Future.successful(BadRequest)
       }
     }
-  }
 
 
   def submitEvent20ADeclarationReport(pstr: String, psaPspId: String, userAnswersJson: JsValue, version: String)
-                                     (implicit headerCarrier: HeaderCarrier, ec: ExecutionContext, request: RequestHeader): Future[Result] = {
-
-
-    def recoverAndValidatePayload(transformed1829Payload: JsObject): Future[Unit] = {
-      for {
-        _ <- validatePayloadAgainstSchema(transformed1829Payload, SchemaPath1829, "submitEvent20ADeclarationReport")
-        _ <-  eventReportConnector.submitEvent20ADeclarationReport(pstr, transformed1829Payload, version).map(_.json.as[JsObject]).recover {
-          case _: BadRequestException =>
-            throw new ExpectationFailedException("Nothing to submit")
-        }
-      } yield ()
-    }
-
+                                     (implicit hc: HeaderCarrier, ec: ExecutionContext, rh: RequestHeader): Future[Result] =
     declarationLockRepository.insertDoubleClickLock(pstr, psaPspId).flatMap { isAvailable =>
       if (isAvailable) {
         for {
           transformed1829Payload <- Future.fromTry(toTry(userAnswersJson.transform(API1829.transformToETMPData)))
-          _ <- recoverAndValidatePayload(transformed1829Payload)
+          _                      <- eventReportConnector.submitEvent20ADeclarationReport(pstr, transformed1829Payload, version)
         } yield {
           NoContent
         }
@@ -624,5 +548,4 @@ class EventReportService @Inject()(eventReportConnector: EventReportConnector,
         Future.successful(BadRequest)
       }
     }
-  }
 }
