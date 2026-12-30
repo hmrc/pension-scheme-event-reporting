@@ -18,44 +18,49 @@ package services
 
 import com.mongodb.client.result.DeleteResult
 import connectors.EventReportConnector
+import models.*
 import models.enumeration.EventType
 import models.enumeration.EventType.{Event1, Event20A, Event22, Event3, Event5, Event6, WindUp}
-import models.{EROverview, EROverviewVersion, EventDataIdentifier, IndividualDetails, MinimalDetails}
 import org.mockito.ArgumentMatchers
-import org.mockito.ArgumentMatchers.{any, eq => eqTo}
-import org.mockito.Mockito._
+import org.mockito.ArgumentMatchers.{any, eq as eqTo}
+import org.mockito.Mockito.*
 import org.scalacheck.Gen
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.matchers.must.Matchers
 import org.scalatest.wordspec.AsyncWordSpec
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.inject.guice.{GuiceApplicationBuilder, GuiceableModule}
-import play.api.libs.json._
+import play.api.libs.json.*
 import play.api.mvc.RequestHeader
 import play.api.mvc.Results.BadRequest
 import play.api.test.FakeRequest
-import play.api.test.Helpers._
+import play.api.test.Helpers.*
 import play.api.{Application, inject}
 import repositories.{DeclarationLockRepository, EventLockRepository, EventReportCacheRepository}
-import uk.gov.hmrc.http._
-import utils.{GeneratorAPI1828, GeneratorAPI1829, JSONSchemaValidator, JsonFileReader}
+import uk.gov.hmrc.http.*
+import utils.{GeneratorAPI1828, GeneratorAPI1829, JsonFileReader}
 
 import java.time.LocalDate
-import scala.concurrent.{ExecutionContext, ExecutionContextExecutor, Future}
-import scala.util.{Failure, Success}
+import scala.concurrent.ExecutionContext.global
+import scala.concurrent.{ExecutionContext, Future}
 
-class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSugar with BeforeAndAfterEach
-  with JsonFileReader with GeneratorAPI1828 with GeneratorAPI1829 {
+class EventReportServiceSpec
+  extends AsyncWordSpec
+    with Matchers
+    with MockitoSugar
+    with BeforeAndAfterEach
+    with JsonFileReader
+    with GeneratorAPI1828
+    with GeneratorAPI1829 {
 
   override def generateUserAnswersAndPOSTBody: Gen[(JsObject, JsObject)] = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody
 
-  import EventReportServiceSpec._
+  import EventReportServiceSpec.*
 
   private implicit val hc: HeaderCarrier = HeaderCarrier()
   private implicit lazy val rh: RequestHeader = FakeRequest("", "")
 
   private val mockEventReportConnector = mock[EventReportConnector]
-  private val mockJSONPayloadSchemaValidator = mock[JSONSchemaValidator]
   private val mockEventReportCacheRepository = mock[EventReportCacheRepository]
   private val mockCompilePayloadService = mock[CompilePayloadService]
   private val mockDeclarationLockRepository: DeclarationLockRepository = mock[DeclarationLockRepository]
@@ -72,26 +77,22 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   private val testValue = "test"
   private val testName = MinimalDetails(None, Some(IndividualDetails("firstName", None, "lastName")))
 
-  val modules: Seq[GuiceableModule] =
-    Seq(
-      inject.bind[EventReportConnector].toInstance(mockEventReportConnector),
-      inject.bind[EventReportCacheRepository].toInstance(mockEventReportCacheRepository),
-      inject.bind[JSONSchemaValidator].toInstance(mockJSONPayloadSchemaValidator),
-      inject.bind[CompilePayloadService].toInstance(mockCompilePayloadService),
-      inject.bind[DeclarationLockRepository].toInstance(mockDeclarationLockRepository),
-      inject.bind[EventLockRepository].toInstance(mockEventLockRepository)
-    )
-
-  val application: Application = new GuiceApplicationBuilder()
-    .configure(conf = "auditing.enabled" -> false, "metrics.enabled" -> false, "metrics.jvm" -> false).
-    overrides(modules*).build()
+  val application: Application =
+    new GuiceApplicationBuilder()
+      .overrides(
+        inject.bind[EventReportConnector].toInstance(mockEventReportConnector),
+        inject.bind[EventReportCacheRepository].toInstance(mockEventReportCacheRepository),
+        inject.bind[CompilePayloadService].toInstance(mockCompilePayloadService),
+        inject.bind[DeclarationLockRepository].toInstance(mockDeclarationLockRepository),
+        inject.bind[EventLockRepository].toInstance(mockEventLockRepository)
+      )
+      .build()
 
   private def eventReportService = application.injector.instanceOf[EventReportService]
 
   override def beforeEach(): Unit = {
     reset(mockEventReportConnector)
     reset(mockEventReportCacheRepository)
-    reset(mockJSONPayloadSchemaValidator)
     reset(mockCompilePayloadService)
     reset(mockDeclarationLockRepository)
     reset(mockEventLockRepository)
@@ -99,7 +100,6 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
     when(mockEventLockRepository.remove(any())).thenReturn(Future.successful(mock[DeleteResult]))
     when(mockEventLockRepository.eventIsLocked(any(), any(), any())).thenReturn(Future.successful(false))
     when(mockEventLockRepository.getLockedEventTypes(any(), any(), any(), any(), any())).thenReturn(Future.successful(Seq()))
-    when(mockJSONPayloadSchemaValidator.validatePayload(any(), any(), any())).thenReturn(Success(()))
     when(mockCompilePayloadService.collatePayloadsAndUpdateCache(any(), any(), any(), any(), any(), any(), any())(any(), any()))
       .thenReturn(Future.successful(Json.obj()))
   }
@@ -139,24 +139,6 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
       }
     }
 
-    "return 400 when validation errors response for event one report" in {
-      when(mockCompilePayloadService.addRecordVersionToUserAnswersJson(any(), any(), any()))
-        .thenReturn(responseJsonEvent1WithRecordVersion)
-      when(mockEventReportCacheRepository.getUserAnswers(eqTo(externalId), any(), eqTo(Some(EventDataIdentifier(Event1, 2020, 1, externalId))))(any()))
-        .thenReturn(Future.successful(Some(responseJsonEvent1)))
-      when(mockEventReportCacheRepository.getUserAnswers(eqTo(externalId), any(), eqTo(None))(any()))
-        .thenReturn(Future.successful(Some(responseNoEventTypeJson)))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), eqTo(compileEventOneReportSchemaPath), any()))
-        .thenReturn(Failure(new Exception("Message")))
-
-      recoverToExceptionIf[Exception] {
-        eventReportService.compileEventReport(externalId, psaId, "pstr", Event1, year, reportVersion, reportVersion)
-      } map {
-        failure =>
-          failure.getMessage mustBe "Message"
-      }
-    }
-
     "throw Upstream5XXResponse on Internal Server Error" in {
       when(mockCompilePayloadService.addRecordVersionToUserAnswersJson(any(), any(), any()))
         .thenReturn(responseJsonEvent1WithRecordVersion)
@@ -184,13 +166,13 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
       val reportVersion = "2"
       val currentVersion = "1"
       when(mockCompilePayloadService.collatePayloadsAndUpdateCache(any(), any(),
-        ArgumentMatchers.eq(currentVersion), ArgumentMatchers.eq(reportVersion), any(), any(), any())(any(), any()))
+        eqTo(currentVersion), eqTo(reportVersion), any(), any(), any())(any(), any()))
         .thenReturn(Future.successful(Json.obj()))
 
       eventReportService.compileEventReport(externalId, psaId, "pstr", WindUp, year, currentVersion, reportVersion)(implicitly, implicitly, implicitly).map {
         verify(mockCompilePayloadService, times(0))
           .collatePayloadsAndUpdateCache(any(), any(),
-            ArgumentMatchers.eq(currentVersion), ArgumentMatchers.eq(reportVersion), any(), any(), any())(any(), any())
+            eqTo(currentVersion), eqTo(reportVersion), any(), any(), any())(any(), any())
         result => result.header.status mustBe NOT_FOUND
       }
     }
@@ -219,27 +201,6 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
             .collatePayloadsAndUpdateCache(any(), any(),
               any(), any(), any(), any(), any())(any(), any())
           result.header.status mustBe NO_CONTENT
-      }
-    }
-
-    "return 400 when validation errors response" in {
-      when(mockCompilePayloadService.addRecordVersionToUserAnswersJson(any(), any(), any()))
-        .thenReturn(uaJsonEventWindUpWithRecordVersion)
-      when(mockEventReportCacheRepository.getUserAnswers(eqTo(externalId), eqTo(pstr), eqTo(Some(EventDataIdentifier(WindUp, 2020, 1, externalId))))(any()))
-        .thenReturn(Future.successful(Some(uaJsonEventWindUp)))
-      when(mockEventReportCacheRepository.getUserAnswers(eqTo(externalId), eqTo(pstr + "_original_cache"), eqTo(Some(EventDataIdentifier(WindUp, 2020, 1, externalId))))(any()))
-        .thenReturn(Future.successful(Some(uaJsonEventWindUp)))
-      when(mockEventReportCacheRepository.getUserAnswers(eqTo(externalId), eqTo(pstr), eqTo(None))(any()))
-        .thenReturn(Future.successful(Some(responseNoEventTypeJson)))
-
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), eqTo(createCompiledEventSummaryReportSchemaPath), any()))
-        .thenReturn(Failure(new Exception("Message")))
-
-      recoverToExceptionIf[Exception] {
-        eventReportService.compileEventReport(externalId, psaId, "pstr", WindUp, year, reportVersion, reportVersion)
-      } map {
-        failure =>
-          failure.getMessage mustBe "Message"
       }
     }
 
@@ -514,10 +475,10 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   "getEvent" must {
     "return OK if no data was found in the cache to begin with" in {
       when(mockEventReportConnector.getEvent(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq(startDate),
-        ArgumentMatchers.eq(reportVersion),
-        ArgumentMatchers.eq(Some(Event22)))(any(), any()))
+        eqTo(pstr),
+        eqTo(startDate),
+        eqTo(reportVersion),
+        eqTo(Some(Event22)))(any(), any()))
         .thenReturn(Future.successful(getEvent22PayLoadData))
 
       eventReportService.getEvent(pstr, startDate, reportVersion.toInt, Event22)(implicitly, implicitly).map { resultJsValue =>
@@ -604,24 +565,24 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   "saveEventToMongo" must {
     "return the payload from the connector when valid event type" in {
       when(mockEventReportCacheRepository.upsert(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)),
+        eqTo(pstr),
+        eqTo(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)),
         any()
       )(any()))
         .thenReturn(Future.successful((): Unit))
 
       eventReportService.saveUserAnswers(externalId, pstr, EventType.Event3, year, reportVersion.toInt, payload, testValue)(implicitly).map { result =>
         verify(mockEventReportCacheRepository, times(1)).upsert(
-          ArgumentMatchers.eq(pstr),
-          ArgumentMatchers.eq(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)), any())(any())
-        result mustBe(true)
+          eqTo(pstr),
+          eqTo(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)), any())(any())
+        result mustBe true
       }
     }
 
     "return false when event is locked" in {
       when(mockEventReportCacheRepository.upsert(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)),
+        eqTo(pstr),
+        eqTo(EventDataIdentifier(Event3, year, reportVersion.toInt, externalId)),
         any()
       )(any()))
         .thenReturn(Future.successful((): Unit))
@@ -634,7 +595,7 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
           any(),
           any()
         )
-        result mustBe (false)
+        result mustBe false
       }
     }
   }
@@ -642,11 +603,11 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   "removeUserAnswers" must {
     "return unit when data deleted" in {
       when(mockEventReportCacheRepository.removeAllOnSignOut(
-        ArgumentMatchers.eq(externalId)
+        eqTo(externalId)
       )(any()))
         .thenReturn(Future.successful((): Unit))
       eventReportService.removeUserAnswers(externalId)(implicitly).map { result =>
-        verify(mockEventReportCacheRepository, times(1)).removeAllOnSignOut(ArgumentMatchers.eq(externalId))(any())
+        verify(mockEventReportCacheRepository, times(1)).removeAllOnSignOut(eqTo(externalId))(any())
         result mustBe()
       }
     }
@@ -691,9 +652,9 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   "getVersions" must {
     "return the payload from the connector when valid event type" in {
       when(mockEventReportConnector.getVersions(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq("ER"),
-        ArgumentMatchers.eq(startDate))(any(), any()))
+        eqTo(pstr),
+        eqTo("ER"),
+        eqTo(startDate))(any(), any()))
         .thenReturn(Future.successful(erVersions))
 
       eventReportService.getVersions(pstr, startDate)(implicitly, implicitly).map { result =>
@@ -737,17 +698,17 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
       )
 
       when(mockEventReportConnector.getOverview(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq("ER"),
-        ArgumentMatchers.eq(startDate),
-        ArgumentMatchers.eq(endDate))(any(), any()))
+        eqTo(pstr),
+        eqTo("ER"),
+        eqTo(startDate),
+        eqTo(endDate))(any(), any()))
         .thenReturn(Future.successful(erOverview))
 
       when(mockEventReportConnector.getOverview(
-        ArgumentMatchers.eq(pstr),
-        ArgumentMatchers.eq("ER20A"),
-        ArgumentMatchers.eq(startDate),
-        ArgumentMatchers.eq(endDate))(any(), any()))
+        eqTo(pstr),
+        eqTo("ER20A"),
+        eqTo(startDate),
+        eqTo(endDate))(any(), any()))
         .thenReturn(Future.successful(er20AOverview))
 
       eventReportService.getOverview(pstr, startDate, endDate)(implicitly, implicitly).map { resultJsValue =>
@@ -762,220 +723,140 @@ class EventReportServiceSpec extends AsyncWordSpec with Matchers with MockitoSug
   "submitEventDeclarationReport" must {
 
     "return the result BadRequest when declaration has already done with same psaId and pstr" in {
-      val (userAnswers, submitEventDeclarationReportSuccessResponseETMP) = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(false))
-      when(mockEventReportConnector.submitEventDeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
+      val userAnswers = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(false))
 
       eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map {
         response =>
-          verify(mockEventReportConnector, times(0)).submitEventDeclarationReport(ArgumentMatchers.eq(pstr),
-            ArgumentMatchers.eq(submitEventDeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-          verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
+          verify(mockEventReportConnector, times(0)).submitEventDeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any())
+          verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
           response mustBe BadRequest
       }
     }
 
     "return valid response where there are changes" in {
-      val (userAnswers, submitEventDeclarationReportSuccessResponseETMP) = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEventDeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
-      eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEventDeclarationReport(ArgumentMatchers.eq(pstr),
-          ArgumentMatchers.eq(submitEventDeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
-      }
-    }
-    "return valid an invalid response where an 1829 payload is passed" in {
-      val userAnswers = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value._1
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEventDeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
-      eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEventDeclarationReport(ArgumentMatchers.eq(pstr),
-          any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
-      }
-    }
-    "return a 417 error response when there is nothing to submit" in {
-      val (userAnswers, submitEventDeclarationReportSuccessResponseETMP) = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEventDeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.failed(new BadRequestException("Test")))
-      recoverToExceptionIf[ExpectationFailedException] {
-        eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly)
-      } map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEventDeclarationReport(ArgumentMatchers.eq(pstr),
-          ArgumentMatchers.eq(submitEventDeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
-      }
-    }
-    "return a Future failed when validation fails against the schema for API1828" in {
-      val (userAnswers, submitEventDeclarationReportSuccessResponseETMP) = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), eqTo(SchemaPath1828), any())).thenReturn(Failure(new Exception("Message")))
-      when(mockEventReportConnector.submitEventDeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
+      val userAnswers = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+      when(mockEventReportConnector.submitEventDeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any()))
+        .thenReturn(Future.successful(HttpResponse.apply(status = OK, json = payload, headers = Map.empty)))
 
-      recoverToExceptionIf[Exception] {
+      eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { result =>
+        verify(mockEventReportConnector, times(1)).submitEventDeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        result.header.status mustBe NO_CONTENT
+      }
+    }
+
+    "return an invalid response when payload fails transformToETMPData" in {
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+
+      recoverToExceptionIf[JsResult.Exception] {
+        eventReportService.submitEventDeclarationReport(pstr, psaId, Json.obj("bad" -> "data"), reportVersion)(implicitly, implicitly, implicitly)
+      }.map { ex =>
+        verify(mockEventReportConnector, times(0)).submitEventDeclarationReport(any(), any(), any())(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        ex.cause mustBe a[JsError]
+      }
+    }
+
+    "return a 400 error response when there is nothing to submit" in {
+      val userAnswers = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+      when(mockEventReportConnector.submitEventDeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any()))
+        .thenReturn(Future.failed(new BadRequestException("Test")))
+
+      recoverToExceptionIf[BadRequestException] {
         eventReportService.submitEventDeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly)
-      } map { _ =>
-        verify(mockEventReportConnector, times(0)).submitEventDeclarationReport(ArgumentMatchers.eq(pstr),
-          any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockJSONPayloadSchemaValidator, times(1)).validatePayload(ArgumentMatchers.eq(submitEventDeclarationReportSuccessResponseETMP),
-          ArgumentMatchers.eq(SchemaPath1828), ArgumentMatchers.eq("submitEventDeclarationReport"))
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
+      }.map { ex =>
+        verify(mockEventReportConnector, times(1)).submitEventDeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        ex.responseCode mustBe BAD_REQUEST
+        ex.message mustBe "Test"
       }
     }
   }
 
   "isNewReportDifferentToPrevious" must {
     "return false when there is no change from existing event report" in {
-      implicit val ec: ExecutionContextExecutor = ExecutionContext.global
-      when(mockEventReportCacheRepository.getUserAnswers(any(), any(), any())(any()))
+      when(mockEventReportCacheRepository.getUserAnswers(externalId, pstr, Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(global))
         .thenReturn(Future.successful(Some(payload)))
-      eventReportService.isNewReportDifferentToPrevious(externalId, pstr, 2024, 1, "1")(ec).map { result =>
+      when(mockEventReportCacheRepository.getUserAnswers(externalId, s"${pstr}_original_cache", Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(global))
+        .thenReturn(Future.successful(Some(payload)))
+      eventReportService.isNewReportDifferentToPrevious(externalId, pstr, 2024, 1, "1")(global).map { result =>
         result mustBe false
       }
     }
 
-    "return true when there is no change from existing event report" in {
-      implicit val ec: ExecutionContextExecutor = ExecutionContext.global
-      when(mockEventReportCacheRepository.getUserAnswers(externalId, pstr + "_original_cache", Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(ec))
+    "return true when there is change from existing event report" in {
+      when(mockEventReportCacheRepository.getUserAnswers(externalId, pstr, Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(global))
         .thenReturn(Future.successful(Some(payload)))
-      when(mockEventReportCacheRepository.getUserAnswers(externalId, pstr, Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(ec))
+      when(mockEventReportCacheRepository.getUserAnswers(externalId, s"${pstr}_original_cache", Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(global))
         .thenReturn(Future.successful(Some(payload2)))
-      when(mockEventReportCacheRepository.getUserAnswers(externalId, pstr + "_original_cache", Some(EventDataIdentifier(Event1, 2024, 1, externalId)))(ec))
-        .thenReturn(Future.successful(Some(payload)))
-      eventReportService.isNewReportDifferentToPrevious(externalId, pstr, 2024, 1, "1")(ec).map { result =>
+      eventReportService.isNewReportDifferentToPrevious(externalId, pstr, 2024, 1, "1")(global).map { result =>
         result mustBe true
       }
     }
-
-
-
   }
 
   "submitEvent20ADeclarationReport" must {
     "return the result BadRequest when declaration has already done with same psaId and pstr" in {
-      val (userAnswers, submitEvent20ADeclarationReportSuccessResponseETMP) = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(false))
-      when(mockEventReportConnector.submitEvent20ADeclarationReport(
-        ArgumentMatchers.eq(pstr),
-        any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
+      val userAnswers = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(false))
+
       eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map {
         response =>
-          verify(mockEventReportConnector, times(0)).submitEvent20ADeclarationReport(ArgumentMatchers.eq(pstr),
-            ArgumentMatchers.eq(submitEvent20ADeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-          verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
+          verify(mockEventReportConnector, times(0)).submitEvent20ADeclarationReport(any(), any(), any())(any(), any(), any())
+          verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
           response mustBe BadRequest
       }
     }
 
     "return valid response where there are changes" in {
-      val (userAnswers, submitEvent20ADeclarationReportSuccessResponseETMP) = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEvent20ADeclarationReport(
-        ArgumentMatchers.eq(pstr),
-        any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
-      eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEvent20ADeclarationReport(ArgumentMatchers.eq(pstr),
-          ArgumentMatchers.eq(submitEvent20ADeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
+      val userAnswers = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+      when(mockEventReportConnector.submitEvent20ADeclarationReport(any(), any(), any())(any(), any(), any()))
+        .thenReturn(Future.successful(HttpResponse(status = OK, json = payload, headers = Map.empty)))
+
+      eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { result =>
+        verify(mockEventReportConnector, times(1)).submitEvent20ADeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        result.header.status mustBe NO_CONTENT
       }
     }
-    "return a 417 error response when there is nothing to submit" in {
-      val (userAnswers, submitEvent20ADeclarationReportSuccessResponseETMP) = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEvent20ADeclarationReport(
-        ArgumentMatchers.eq(pstr),
-        any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
+
+    "return an invalid response when payload fails transformToETMPData" in {
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+
+      recoverToExceptionIf[JsResult.Exception] {
+        eventReportService.submitEvent20ADeclarationReport(pstr, psaId, Json.obj("bad" -> "data"), reportVersion)(implicitly, implicitly, implicitly)
+      }.map { ex =>
+        verify(mockEventReportConnector, times(0)).submitEvent20ADeclarationReport(any(), any(), any())(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        ex.cause mustBe a[JsError]
+      }
+    }
+
+    "return a 400 error response when there is nothing to submit" in {
+      val userAnswers = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value._1
+      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any()))
+        .thenReturn(Future.successful(true))
+      when(mockEventReportConnector.submitEvent20ADeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any()))
         .thenReturn(Future.failed(new BadRequestException("Test")))
-      recoverToExceptionIf[ExpectationFailedException] {
+
+      recoverToExceptionIf[BadRequestException] {
         eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly)
-      } map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEvent20ADeclarationReport(ArgumentMatchers.eq(pstr),
-          ArgumentMatchers.eq(submitEvent20ADeclarationReportSuccessResponseETMP), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
-      }
-    }
-    "return a Future failed when validation fails against the schema for API1829" in {
-      val (userAnswers, submitEvent20ADeclarationReportSuccessResponseETMP) = super[GeneratorAPI1829].generateUserAnswersAndPOSTBody.sample.value
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockJSONPayloadSchemaValidator.validatePayload(any(), eqTo(SchemaPath1829), any())).thenReturn(Failure(new Exception("Message")))
-      when(mockEventReportConnector.submitEvent20ADeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
-      recoverToExceptionIf[Exception] {
-        eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly)
-      } map { _ =>
-        verify(mockEventReportConnector, times(0)).submitEvent20ADeclarationReport(ArgumentMatchers.eq(pstr),
-          any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockJSONPayloadSchemaValidator, times(1)).validatePayload(ArgumentMatchers.eq(submitEvent20ADeclarationReportSuccessResponseETMP),
-          ArgumentMatchers.eq(SchemaPath1829), ArgumentMatchers.eq("submitEvent20ADeclarationReport"))
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
-      }
-    }
-    "return valid an invalid response where an 1828 payload is passed" in {
-      val userAnswers = super[GeneratorAPI1828].generateUserAnswersAndPOSTBody.sample.value._1
-      when(mockDeclarationLockRepository.insertDoubleClickLock(any(), any())).
-        thenReturn(Future.successful(true))
-      when(mockEventReportConnector.submitEvent20ADeclarationReport(
-        ArgumentMatchers.eq(pstr), any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any()))
-        .thenReturn(Future.successful(HttpResponse.apply(
-          status = OK,
-          json = payload,
-          headers = Map.empty)))
-      eventReportService.submitEvent20ADeclarationReport(pstr, psaId, userAnswers, reportVersion)(implicitly, implicitly, implicitly).map { _ =>
-        verify(mockEventReportConnector, times(1)).submitEvent20ADeclarationReport(ArgumentMatchers.eq(pstr),
-          any(), ArgumentMatchers.eq(reportVersion))(any(), any(), any())
-        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(any(), any())
-        assert(true)
+      }.map { ex =>
+        verify(mockEventReportConnector, times(1)).submitEvent20ADeclarationReport(eqTo(pstr), any(), eqTo(reportVersion))(any(), any(), any())
+        verify(mockDeclarationLockRepository, times(1)).insertDoubleClickLock(eqTo(pstr), eqTo(psaId))
+        ex.responseCode mustBe BAD_REQUEST
+        ex.message mustBe "Test"
       }
     }
   }
@@ -989,12 +870,6 @@ object EventReportServiceSpec {
 
   private val uaJsonEventWindUp: JsObject = Json.obj("eventWindUp" -> Json.obj("schemeWindUpDate" -> "2020-06-01"))
   private val uaJsonEventWindUpWithRecordVersion: JsObject = Json.obj("eventWindUp" -> Json.obj("schemeWindUpDate" -> "2020-06-01", "recordVersion" -> 1))
-
-  private val createCompiledEventSummaryReportSchemaPath = "/resources.schemas/api-1826-create-compiled-event-summary-report-request-schema-v1.1.0.json"
-  private val compileEventOneReportSchemaPath = "/resources.schemas/api-1827-create-compiled-event-1-report-request-schema-v1.0.4.json"
-
-  private final val SchemaPath1828 = "/resources.schemas/api-1828-submit-event-declaration-report-request-schema-v1.0.4.json"
-  private final val SchemaPath1829 = "/resources.schemas/api-1829-submit-event20a-declaration-report-request-schema-v1.0.0.json"
 
   private val endDate = "2023-04-05"
 

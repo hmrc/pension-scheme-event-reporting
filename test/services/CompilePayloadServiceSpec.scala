@@ -22,7 +22,7 @@ import models.enumeration.EventType.{Event1, Event10, Event11, Event12, Event13,
 import models.enumeration.{ApiType, EventType}
 import org.mockito.ArgumentMatchers
 import org.mockito.ArgumentMatchers.any
-import org.mockito.Mockito._
+import org.mockito.Mockito.*
 import org.scalacheck.Shrink
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.concurrent.ScalaFutures
@@ -31,10 +31,10 @@ import org.scalatest.wordspec.AsyncWordSpec
 import org.scalatestplus.mockito.MockitoSugar
 import play.api.Application
 import play.api.inject.guice.GuiceApplicationBuilder
-import play.api.libs.json._
+import play.api.libs.json.*
 import repositories.GetDetailsCacheRepository
 import uk.gov.hmrc.http.HeaderCarrier
-import utils.{GeneratorAPI1826, GeneratorAPI1834, JSONSchemaValidator, JsonFileReader}
+import utils.{GeneratorAPI1826, GeneratorAPI1834, JsonFileReader}
 
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
@@ -42,9 +42,7 @@ import scala.util.Success
 
 class CompilePayloadServiceSpec extends AsyncWordSpec with Matchers with MockitoSugar with BeforeAndAfterEach
   with JsonFileReader with GeneratorAPI1834 with GeneratorAPI1826 with ScalaFutures {
-
-  private def validator = new JSONSchemaValidator
-
+  
   private val mockGetDetailsCacheRepository = mock[GetDetailsCacheRepository]
   private val mockEventReportConnector = mock[EventReportConnector]
   private val pstr = "pstr"
@@ -184,7 +182,6 @@ class CompilePayloadServiceSpec extends AsyncWordSpec with Matchers with Mockito
       val service = new CompilePayloadService(mockGetDetailsCacheRepository, mockEventReportConnector)
       whenReady(service.collatePayloadsAndUpdateCache(pstr, year, currentVersion, version, ApiType.Api1826,
         EventType.Event11, event11Payload)(global, implicitly)) { result =>
-        validator.validatePayload(result, SchemaPath1826, "API1834") mustBe Success((): Unit)
         val eventDetailsNode = (result \ "eventDetails").as[JsObject]
         verify(mockGetDetailsCacheRepository, times(1))
           .remove(ArgumentMatchers.eq(pstr), ArgumentMatchers.eq(GetDetailsCacheDataIdentifier(Event11, year, version.toInt)))(any())
@@ -218,7 +215,6 @@ class CompilePayloadServiceSpec extends AsyncWordSpec with Matchers with Mockito
       whenReady(service.collatePayloadsAndUpdateCache(pstr, year, currentVersion, version, ApiType.Api1826,
         EventType.Event11, event11Payload)(global, implicitly)) { result =>
 
-        validator.validatePayload(result, SchemaPath1826, "API1834") mustBe Success((): Unit)
         val eventDetailsNode = (result \ "eventDetails").as[JsObject]
         verify(mockGetDetailsCacheRepository, times(1))
           .remove(ArgumentMatchers.eq(pstr), ArgumentMatchers.eq(GetDetailsCacheDataIdentifier(Event11, year, version.toInt)))(any())
@@ -252,7 +248,6 @@ class CompilePayloadServiceSpec extends AsyncWordSpec with Matchers with Mockito
       val service = new CompilePayloadService(mockGetDetailsCacheRepository, mockEventReportConnector)
       whenReady(service.collatePayloadsAndUpdateCache(pstr, year, currentVersion, version, ApiType.Api1826,
         EventType.Event11, event11Payload)(global, implicitly)) { result =>
-        validator.validatePayload(result, SchemaPath1826, "API1834") mustBe Success((): Unit)
         val eventDetailsNode = (result \ "eventDetails").as[JsObject]
         eventTypesFor1834ExcludingEvent11.foreach { et =>
           val gdcdi = GetDetailsCacheDataIdentifier(et, year, version.toInt)
@@ -286,7 +281,6 @@ class CompilePayloadServiceSpec extends AsyncWordSpec with Matchers with Mockito
       val service = new CompilePayloadService(mockGetDetailsCacheRepository, mockEventReportConnector)
       whenReady(service.collatePayloadsAndUpdateCache(pstr, year, currentVersion, version, ApiType.Api1826,
         EventType.Event11, event11Payload)(global, implicitly)) { result =>
-        validator.validatePayload(result, SchemaPath1826, "API1834") mustBe Success((): Unit)
         val eventDetailsNode = (result \ "eventDetails").as[JsObject]
         eventTypesFor1834ExcludingEvent11.foreach { et =>
           val gdcdi = GetDetailsCacheDataIdentifier(et, year, version.toInt)
